@@ -112,7 +112,7 @@ public:
     virtual bool restoreState(const SpContext&){return false;}
 
 protected:
-    ServiceInfo m_info;
+    ServiceInfo m_info; //must set after init
 };
 
 class WrapService: public IService{
@@ -174,6 +174,7 @@ public:
     virtual void schedule(std::function<void()> func) = 0;
 };
 
+//for concurrent.
 struct ThreadParameter{
     enum{
         kState_UNKNOWN = -1, //may be break by same-thread failed service.
