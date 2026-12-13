@@ -41,7 +41,6 @@ enum QueueType{
 };
 
 struct WorkTypeProperty{
-    int cnt {1};
     int maxQueueLen {1024};
     int queueType {kQueueType_NONE};
 };
@@ -63,12 +62,14 @@ public:
     using ArrayQueue = h7::ReadWriteVector<ShareData>;
     using MPMCQueue = h7::MPMCQueue<ShareData>;
 
-    int queueType;
-    TaskQueueDelegate(int qType):queueType(qType){}
+    TaskQueueDelegate();
     ~TaskQueueDelegate();
+
+    void init(int qType);
 
     void push(CShareData sd);
     bool poll(RefShareData out);
+    void copyAndClear(List<ShareData>& out);
 
 private:
     TaskQueueDelegate_Ctx* m_impl {nullptr};
@@ -76,6 +77,8 @@ private:
 
 class TaskQueueManager{
 public:
+    TaskQueueManager(const WorkFlowConfig& tm);
+
     bool poolTask(RefShareData item);
 };
 
