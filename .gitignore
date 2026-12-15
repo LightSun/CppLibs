@@ -33,3 +33,6 @@
 
 #ext_libs
 */**/*.txt.user
+
+build-*
+
