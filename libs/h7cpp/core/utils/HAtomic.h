@@ -24,12 +24,12 @@ public:
     }
     bool cas(int old, int newV){
         return m_state->compare_exchange_strong(old, newV,
-                                         std::memory_order_acquire,
+                                         std::memory_order_acq_rel,
                                          std::memory_order_relaxed);
     }
     bool casWeak(int old, int newV){
         return m_state->compare_exchange_weak(old, newV,
-                                                std::memory_order_acquire,
+                                                std::memory_order_acq_rel,
                                                 std::memory_order_relaxed);
     }
     HAtomicInt& operator=(int v){
@@ -101,12 +101,12 @@ public:
     }
     bool cas(bool old, bool newV){
         return m_state->compare_exchange_strong(old, newV,
-                                                std::memory_order_acquire,
+                                                std::memory_order_acq_rel,
                                                 std::memory_order_relaxed);
     }
     bool casWeak(bool old, bool newV){
         return m_state->compare_exchange_weak(old, newV,
-                                              std::memory_order_acquire,
+                                              std::memory_order_acq_rel,
                                               std::memory_order_relaxed);
     }
     HAtomicBool& operator=(bool v){
@@ -143,12 +143,12 @@ public:
     }
     bool cas(BaseType old, BaseType newV){
         return m_state->compare_exchange_strong(old, newV,
-                                                std::memory_order_acquire,
+                                                std::memory_order_acq_rel,
                                                 std::memory_order_relaxed);
     }
     bool casWeak(BaseType old, BaseType newV){
         return m_state->compare_exchange_weak(old, newV,
-                                              std::memory_order_acquire,
+                                              std::memory_order_acq_rel,
                                               std::memory_order_relaxed);
     }
     SelfType& operator=(BaseType v){
@@ -187,14 +187,17 @@ public:
     BaseType get(){
         return m_state.load(std::memory_order_acquire);
     }
+    BaseType fetchAdd(int v){
+        m_state.fetch_add(v);
+    }
     bool cas(BaseType old, BaseType newV){
         return m_state.compare_exchange_strong(old, newV,
-                                                std::memory_order_acquire,
+                                                std::memory_order_acq_rel,
                                                 std::memory_order_relaxed);
     }
     bool casWeak(BaseType old, BaseType newV){
         return m_state.compare_exchange_weak(old, newV,
-                                              std::memory_order_acquire,
+                                              std::memory_order_acq_rel,
                                               std::memory_order_relaxed);
     }
     SelfType& operator=(BaseType v){

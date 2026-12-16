@@ -13,22 +13,53 @@
 #include "utils/ReadWriteLinkList.h"
 #include "utils/ReadWriteVector.h"
 #include "utils/HAtomic.h"
+#include "utils/AsyncTask.h"
 #include "fastqueue/MPMCQueue.h"
 
 namespace h7_task{
 
+struct WorkTypeProperty;
+
 template<typename T>
 using List = std::vector<T>;
 
-typedef std::shared_ptr<void> ShareData;
-typedef const ShareData& CShareData;
-typedef ShareData& RefShareData;
+struct ContextData{
+    std::shared_ptr<void> data;
+};
+
+struct TaskData{
+    typedef bool (*Func_CasState)(void*,int,int);
+
+    std::shared_ptr<void> data;
+    Func_CasState func_casState;
+    //below is used internal
+    WorkTypeProperty* prop_ {nullptr};
+    int curWorkId_ {-1}; //the current work id
+    int groupId_ {-1};  //current group id of work.
+
+    static inline TaskData make(std::shared_ptr<void> data, Func_CasState func){
+        TaskData td;
+        td.data = data;
+        td.func_casState = func;
+        return td;
+    }
+    bool casState(int oldV,int newV){
+        return func_casState(data.get(), oldV, newV);
+    }
+
+
+};
+
+typedef const ContextData& CContextData;
+typedef const TaskData& CTaskData;
+typedef TaskData& RefTaskData;
 
 //mf: can't concurrent.
 enum{
     kWorkType_NONE = -1,
     kWorkType_NORMAL,
-    kWorkType_MF,       //may need AI
+    kWorkType_MF,       //no need AI
+    kWorkType_MF_AI,
     kWorkType_ONE_SHOT, //often need AI
 };
 
@@ -40,46 +71,195 @@ enum QueueType{
     kQueueType_MPMC,
 };
 
+class TaskExecutor{
+public:
+    virtual ~TaskExecutor(){}
+
+    virtual void execute(ContextData context, RefTaskData item) = 0;
+};
+
+
 struct WorkTypeProperty{
-    int maxQueueLen {1024};
+    int workId {-1};                //required
+    int workType {kWorkType_NONE};
     int queueType {kQueueType_NONE};
+    int maxQueueLen {1024};
+    //the start state of this work, eg: IN_QUEUE, PROCESSING,DONE.
+    //    startState = IN_QUEUE, PROCESSING = IN_QUEUE + 1, DONE = PROCESSING + 1
+    int startState {-1};
+    std::shared_ptr<TaskExecutor> executor;
 };
 
 struct WorkFlowConfig{
+    ContextData ctxData;
     List<WorkTypeProperty> workFlows;
-};
-
-class TaskExecutor{
-public:
-    void execute(CShareData context, RefShareData item);
+    List<List<int>> groups; //every element used by a thread.
+    std::function<bool(int,int)> workIdPollCmp;
 };
 
 class TaskQueueDelegate_Ctx;
 class TaskQueueDelegate{
 public:
-    using OwnerQueue = h7::HAtomicObject<ShareData>;
-    using LinkQueue = h7::ReadWriteLinkList<ShareData>;
-    using ArrayQueue = h7::ReadWriteVector<ShareData>;
-    using MPMCQueue = h7::MPMCQueue<ShareData>;
+    using OwnerQueue = h7::HAtomicObject<TaskData>;
+    using LinkQueue = h7::ReadWriteLinkList<TaskData>;
+    using ArrayQueue = h7::ReadWriteVector<TaskData>;
+    using MPMCQueue = h7::MPMCQueue<TaskData>;
 
     TaskQueueDelegate();
     ~TaskQueueDelegate();
 
-    void init(int qType);
+    void init(const WorkTypeProperty& p);
 
-    void push(CShareData sd);
-    bool poll(RefShareData out);
-    void copyAndClear(List<ShareData>& out);
+    void push(CTaskData sd);
+    bool poll(RefTaskData out);
+    void copyAndClear(List<TaskData>& out);
 
+    bool execute(CContextData context);
+private:
+    TaskQueueDelegate(TaskQueueDelegate&) = delete;
+    TaskQueueDelegate(const TaskQueueDelegate&) = delete;
+    TaskQueueDelegate& operator=(TaskQueueDelegate&) = delete;
+    TaskQueueDelegate& operator=(const TaskQueueDelegate&) = delete;
 private:
     TaskQueueDelegate_Ctx* m_impl {nullptr};
 };
 
 class TaskQueueManager{
 public:
-    TaskQueueManager(const WorkFlowConfig& tm);
+    TaskQueueManager(const WorkFlowConfig& tm){
+        m_firstWorkId = tm.workFlows[0].workId;
+        for(auto& p: tm.workFlows){
+            auto del = std::make_unique<TaskQueueDelegate>();
+            del->init(p);
+            m_queueMap[p.workId] = std::move(del);
+        }
+    }
+    //must in one thread.
+    int bindGroup(const List<int>& workIds){
+        int id = m_id++;
+        m_groups[id] = getQueueDelegate(workIds);
+        return id;
+    }
+    void pushTask(CTaskData sd){
+        pushTask(m_firstWorkId, sd);
+    }
+    void pushTask(int workId,CTaskData sd){
+        m_queueMap.at(workId)->push(sd);
+    }
+    bool execute(int work_id, CContextData context){
+        return m_queueMap.at(work_id)->execute(context);
+    }
+    bool executeGroup(int group_id, CContextData context){
+        auto vec = m_groups.at(group_id);
+        for(auto& del: vec){
+            if(del->execute(context)){
+                return true;
+            }
+        }
+        return false;
+    }
+public:
+    //------------------
+    bool pollTask(int group_id, RefTaskData item){
+        auto vec = m_groups.at(group_id);
+        for(auto& del: vec){
+            if(del->poll(item)){
+                return true;
+            }
+        }
+        return false;
+    }
+    bool pollTask(RefTaskData item){
+        for(auto& [k,v]: m_queueMap){
+            if(v->poll(item)){
+                return true;
+            }
+        }
+        return false;
+    }
+    void copyAndClear(int workId, List<TaskData>& out){
+        m_queueMap.at(workId)->copyAndClear(out);
+    }
+private:
+    List<TaskQueueDelegate*> getQueueDelegate(const List<int>& workIds){
+        List<TaskQueueDelegate*> list;
+        for(auto& id: workIds){
+            auto it = m_queueMap.find(id);
+            if(it != m_queueMap.end()){
+                list.push_back(it->second.get());
+            }else{
+                fprintf(stderr, "getQueueDelegate >>can't find work_id = %d\n", id);
+                abort();
+            }
+        }
+        return list;
+    }
 
-    bool poolTask(RefShareData item);
+private:
+    std::map<int,std::unique_ptr<TaskQueueDelegate>> m_queueMap;
+    std::map<int,List<TaskQueueDelegate*>> m_groups;
+    int m_id {0};
+    int m_firstWorkId {-1};
+};
+
+struct TaskWorker: public h7::AsyncTask<TaskData>{
+
+    ContextData ctxData;
+    TaskQueueManager* tqm;
+    List<int> workIds;
+    int group_id; //be friend of feature/mfAi
+
+    TaskWorker(CContextData data, TaskQueueManager* tqm,
+               int group_id, const List<int>& workIds)
+        :h7::AsyncTask<TaskData>(false){
+        //
+        this->tqm = tqm;
+        this->group_id = group_id;
+        this->ctxData = data;
+        this->workIds = workIds;
+    }
+protected:
+    bool pollTask(TaskData& t) final{
+        return tqm->pollTask(group_id, t);
+    }
+    void handleMsg(TaskData& t)final{
+        //tast_state, next_workId
+        t.prop_->executor->execute(ctxData, t);
+    }
+};
+
+//auto
+class WorkerGroup{
+public:
+    WorkerGroup(const WorkFlowConfig& wf):m_config(wf){
+        m_tqm = std::make_unique<TaskQueueManager>(wf);
+        for(auto& l: wf.groups){
+            //new work_ids for bind-group, as some task priority is high.
+            auto copyIds = l;
+            std::sort(copyIds.begin(), copyIds.end(), wf.workIdPollCmp);
+            m_groupIds.push_back(m_tqm->bindGroup(copyIds));
+        }
+    }
+    void start(){
+        for(int i = 0 ;i < (int)m_groupIds.size() ; ++i){
+            auto exe = std::make_shared<TaskWorker>(m_config.ctxData, m_tqm.get(),
+                                                    m_groupIds[i], m_config.groups[i]);
+            exe->startTask0("TaskWorker__" + std::to_string(i));
+            m_workers.push_back(exe);
+        }
+    }
+    void stop(){
+        for(auto& h : m_workers){
+            h->stopTask0();
+        }
+        m_workers.clear();
+    }
+
+private:
+    WorkFlowConfig m_config;
+    std::unique_ptr<TaskQueueManager> m_tqm;
+    List<int> m_groupIds;
+    List<std::shared_ptr<TaskWorker>> m_workers;
 };
 
 }
