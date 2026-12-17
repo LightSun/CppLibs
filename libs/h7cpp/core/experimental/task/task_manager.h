@@ -19,12 +19,23 @@
 namespace h7_task{
 
 struct WorkTypeProperty;
+struct WorkIdNode;
 
 template<typename T>
 using List = std::vector<T>;
+template<typename T>
+using SP = std::shared_ptr<T>;
+
+template<typename T>
+using AtomicRawPtr = h7::HRawAtomic2<std::atomic<T*>,T*>;
 
 struct ContextData{
     std::shared_ptr<void> data;
+};
+
+struct alignas(64) TaskProperty{
+    AtomicRawPtr<WorkTypeProperty> prop;
+    AtomicRawPtr<WorkIdNode> curNode;
 };
 
 struct TaskData{
@@ -33,9 +44,11 @@ struct TaskData{
     std::shared_ptr<void> data;
     Func_CasState func_casState;
     //below is used internal
-    WorkTypeProperty* prop_ {nullptr};
-    int curWorkId_ {-1}; //the current work id
-    int groupId_ {-1};  //current group id of work.
+    SP<TaskProperty> tProp_;
+
+    TaskData(){
+        tProp_ = std::make_shared<TaskProperty>();
+    }
 
     static inline TaskData make(std::shared_ptr<void> data, Func_CasState func){
         TaskData td;
@@ -46,8 +59,6 @@ struct TaskData{
     bool casState(int oldV,int newV){
         return func_casState(data.get(), oldV, newV);
     }
-
-
 };
 
 typedef const ContextData& CContextData;
@@ -80,7 +91,7 @@ public:
 
 
 struct WorkTypeProperty{
-    int workId {-1};                //required
+    int workId {-1};                //required. also indicate the task-priority(DESC)
     int workType {kWorkType_NONE};
     int queueType {kQueueType_NONE};
     int maxQueueLen {1024};
@@ -88,15 +99,16 @@ struct WorkTypeProperty{
     //    startState = IN_QUEUE, PROCESSING = IN_QUEUE + 1, DONE = PROCESSING + 1
     int startState {-1};
     std::shared_ptr<TaskExecutor> executor;
+    List<int> possibleNextWorkIds;
 };
 
 struct WorkFlowConfig{
     ContextData ctxData;
     List<WorkTypeProperty> workFlows;
     List<List<int>> groups; //every element used by a thread.
-    std::function<bool(int,int)> workIdPollCmp;
 };
 
+//TODO impl
 class TaskQueueDelegate_Ctx;
 class TaskQueueDelegate{
 public:
@@ -124,16 +136,32 @@ private:
     TaskQueueDelegate_Ctx* m_impl {nullptr};
 };
 
-class TaskQueueManager{
-public:
-    TaskQueueManager(const WorkFlowConfig& tm){
-        m_firstWorkId = tm.workFlows[0].workId;
-        for(auto& p: tm.workFlows){
-            auto del = std::make_unique<TaskQueueDelegate>();
-            del->init(p);
-            m_queueMap[p.workId] = std::move(del);
+namespace detail {
+struct IConditionNode{
+    virtual ~IConditionNode(){}
+
+    virtual WorkIdNode* nextNode() = 0;
+    virtual void setCaseId(int ) = 0;
+};
+}
+struct WorkIdNode{
+    int workId {-1};
+    std::shared_ptr<detail::IConditionNode> condition;
+
+    WorkIdNode* nextNode(){
+        return condition ? condition->nextNode() : nullptr;
+    }
+    void setCaseId(int v){
+        if(condition){
+            condition->setCaseId(v);
         }
     }
+};
+
+class TaskQueueManager{
+public:
+    TaskQueueManager(WorkFlowConfig*);
+
     //must in one thread.
     int bindGroup(const List<int>& workIds){
         int id = m_id++;
@@ -196,8 +224,10 @@ private:
     }
 
 private:
+    WorkFlowConfig* m_wfc {nullptr};
     std::map<int,std::unique_ptr<TaskQueueDelegate>> m_queueMap;
     std::map<int,List<TaskQueueDelegate*>> m_groups;
+    std::map<int,std::unique_ptr<WorkIdNode>> m_workIdNodeMap;
     int m_id {0};
     int m_firstWorkId {-1};
 };
@@ -224,7 +254,8 @@ protected:
     }
     void handleMsg(TaskData& t)final{
         //tast_state, next_workId
-        t.prop_->executor->execute(ctxData, t);
+        t.tProp_->curNode.load()
+        t.tProp_->executor->execute(ctxData, t);
     }
 };
 
@@ -232,11 +263,12 @@ protected:
 class WorkerGroup{
 public:
     WorkerGroup(const WorkFlowConfig& wf):m_config(wf){
-        m_tqm = std::make_unique<TaskQueueManager>(wf);
+        m_tqm = std::make_unique<TaskQueueManager>(&m_config);
         for(auto& l: wf.groups){
             //new work_ids for bind-group, as some task priority is high.
             auto copyIds = l;
-            std::sort(copyIds.begin(), copyIds.end(), wf.workIdPollCmp);
+            //DESC
+            std::sort(copyIds.begin(), copyIds.end(), std::greater<int>());
             m_groupIds.push_back(m_tqm->bindGroup(copyIds));
         }
     }
@@ -249,7 +281,7 @@ public:
         }
     }
     void stop(){
-        for(auto& h : m_workers){
+        for(auto& h: m_workers){
             h->stopTask0();
         }
         m_workers.clear();
