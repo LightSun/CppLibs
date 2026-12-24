@@ -8,6 +8,8 @@
 
 namespace h7 {
 
+//windows have bug
+/*
 class ConditionVariableImpl {
 public:
     ConditionVariableImpl() = default;
@@ -78,6 +80,13 @@ private:
     std::mutex internal_mutex_;
     std::list<waiter*> waiters_;
     uint32_t wait_count_ {0};
+};
+*/
+class NullLock {
+public:
+    void lock() {}
+    void unlock() {}
+    bool try_lock() { return true; }
 };
 
 class CppLock {

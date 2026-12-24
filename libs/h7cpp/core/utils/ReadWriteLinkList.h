@@ -64,6 +64,11 @@ public:
         }
         return false;
     }
+    void drainTo(std::vector<T>& out){
+        std::unique_lock<std::shared_mutex> lck(m_mutex);
+        out.insert(out.end(), m_list.begin(), m_list.end());
+        m_list.clear();
+    }
 
 private:
     size_t m_max;

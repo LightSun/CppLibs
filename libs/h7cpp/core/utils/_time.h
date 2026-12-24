@@ -28,6 +28,16 @@ static inline LLong getCurTime(){
 //#endif
 }
 
+static inline LLong getCurTime2(){
+#ifdef _WIN32
+    return clock();
+#else //posix: linux/unix; ts after launch, no effect by system.
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+#endif
+}
+
 static inline LLong getCurMicroTime(){
     auto now = std::chrono::system_clock::now();
     return std::chrono::duration_cast<std::chrono::microseconds>(

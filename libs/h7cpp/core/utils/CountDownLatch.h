@@ -58,7 +58,6 @@ namespace h7 {
     private:
         std::mutex m_mutex;
         std::condition_variable m_cv;
-        //ConditionVariableImpl m_cv;
         volatile int m_leftCount;
         bool m_reached {false};
     };

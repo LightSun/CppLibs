@@ -143,4 +143,5 @@ private:
     std::vector<T> m_vec;
     mutable std::shared_mutex m_mtx;
 };
+
 }
