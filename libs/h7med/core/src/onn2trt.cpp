@@ -15,6 +15,7 @@
 #include "FileUtils.h"
 #include "snappy.h"
 #include "collections.h"
+#include "MedEncoder.h"
 
 void med_qa::doEDM(Prop* prop, h7::CString fileSuffix){
    auto encDirs = prop->getString("encFileDirs");
@@ -376,14 +377,27 @@ void med_qa::extractItems(Prop* prop){
     //
     auto in_dir = prop->getString("ed_in_dir");
     MED_ASSERT_X(h7::FileUtils::isFileExists(in_dir), in_dir);
-    auto out_dir = prop->getString("ed_out_dir");
-    h7::FileUtils::mkdirs(out_dir);
-    String outDesc = out_dir + ",record,data";
-    //
     EDManager edm;
     edm.loadDir(in_dir);
-    edm.removeItemIfExclude(keys);
-    edm.compressTo(outDesc);
+    //
+    auto out_dir = prop->getString("ed_out_dir");
+    if(!out_dir.empty()){
+        h7::FileUtils::mkdirs(out_dir);
+        String outDesc = out_dir + ",record,data";
+        //
+        edm.removeItemIfExclude(keys);
+        edm.compressTo(outDesc);
+    }else{
+        MED_ASSERT_X(keys.size() >= 1, "extractItems: must provide 'ed_extract_keys'");
+        String inKey = keys[0];
+        auto outFile = prop->getString("outFile");
+        auto decMF = prop->getString("decMF") == "1";
+        auto cs = edm.getItem(inKey);
+        if(decMF){
+            cs = med::_MedEncoder::decodeByContent(cs.data(), cs.length(), true);
+        }
+        h7::FileUtils::writeFile(outFile, cs);
+    }
 }
 
 void med_qa::addSaltEdm(Prop* prop){

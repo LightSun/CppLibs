@@ -71,6 +71,13 @@ static inline String formatDimsImpl(const std::vector<T>& vec,
     return str;
 }
 
+//EDManager::EDManager(CString encFileDirs, CString encFileSuffixes, CString encOutDesc):
+//    m_encFileDirs(encFileDirs),m_encFileSuffixes(encFileSuffixes),
+//    m_encOutDesc(encOutDesc){
+//    if(m_encOutDesc.find(",") == String::npos){
+//        m_encOutDesc = m_encOutDesc + ",record,data";
+//    }
+//}
 
 EDManager::~EDManager(){
     if(m_cacheM){
@@ -189,7 +196,11 @@ void EDManager::loadDir(CString dir){
     String desc = dir + ",record,data";
     load(desc);
 }
-void EDManager::load(CString encOutDesc){
+void EDManager::load(CString _encOutDesc){
+    String encOutDesc = _encOutDesc;
+    if(encOutDesc.find(",") == String::npos){
+        encOutDesc = encOutDesc + ",record,data";
+    }
     h7::PerformanceHelper ph;
     ph.begin();
     auto desc = h7::utils::split(",", encOutDesc);
@@ -200,6 +211,7 @@ void EDManager::load(CString encOutDesc){
     using namespace h7;
     if(m_cacheM){
         delete m_cacheM;
+        m_cacheM = nullptr;
     }
     m_cacheM = new CacheManager(2 << 30);
     m_cacheM->load(desc[0], desc[1], desc[2]);
@@ -309,12 +321,11 @@ EDManager* EDManager::merge(EDManager& oth){
     auto it = itemMap.begin();
     while (it != itemMap.end()) {
         auto& item = it->second;
-        if(item.idxMain >= 0){
-            m_cacheM->removeItem(item.name);
+        if(item.idxMain < 0 && item.idxSub >= 0){
+            String data;
+            oth.m_cacheM->getItemData(item.name, data);
+            m_cacheM->addItem(item.name, data);
         }
-        String data;
-        oth.m_cacheM->getItemData(item.name, data);
-        m_cacheM->addItem(item.name, data);
         //
         ++it;
     }
@@ -327,7 +338,11 @@ EDManager* EDManager::mergeByPriority(EDManager& oth, bool curIsHigh){
         return oth.merge(*this);
     }
 }
-void EDManager::compressTo(CString encOutDesc){
+void EDManager::compressTo(CString _encOutDesc){
+    String encOutDesc = _encOutDesc;
+    if(encOutDesc.find(",") == String::npos){
+        encOutDesc = encOutDesc + ",record,data";
+    }
     MED_ASSERT(m_cacheM);
     using namespace h7;
     auto desc = h7::utils::split(",", encOutDesc);
@@ -425,10 +440,11 @@ void EDManager::prints(int limitLen){
             String name;
             String data;
             m_cacheM->getItemAt(i, name, data);
-            if((int)data.length() > limitLen){
-                printf("kv(over_limit) = %s,%ld\n", name.data(), data.length());
+            if(limitLen > 0 && (int)data.length() > limitLen){
+                auto hash = fasthash64(data.data(), data.length(), 11);
+                printf("kv(over_limit) = %s, hash = %lu\n", name.data(), hash);
             }else{
-                printf("kv = %s,%s\n", name.data(), data.data());
+                printf("kv = %s,len = %ld\n", name.data(), data.length());
             }
         }
     }

@@ -26,7 +26,7 @@ void test_Gzip12(){
     TestItem ti;
     ti.in_dir = "/media/heaven7/Elements_SE/temp/test2";
     ti.out_dir = "/media/heaven7/Elements_SE/temp/test2_out";
-    ti.out_file = "/media/heaven7/Elements_SE/temp/test2.med";
+    ti.out_file = "/media/heaven7/Elements_SE/temp/test2.hzip";
     ti.debug = true;
     ti.classify = [](const std::vector<ZipFileItem>& items, std::vector<GroupItem>& gi){
         GroupItem ginput;

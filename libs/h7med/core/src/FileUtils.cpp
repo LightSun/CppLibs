@@ -44,7 +44,7 @@
 //linux: https://www.jianshu.com/p/7f79d496b0e2
 namespace h7 {
 
-bool FileUtils::isFileExists(const std::string &path) {
+bool FileUtils::isFileExists(CString path) {
 #ifdef _WIN32
     WIN32_FIND_DATA wfd;
     HANDLE hFind = FindFirstFile(path.data(), &wfd);
@@ -56,7 +56,20 @@ bool FileUtils::isFileExists(const std::string &path) {
 #endif // !_WIN32
 }
 
+bool FileUtils::isDirReadable(CString dir){
+    int code;
+#ifdef _WIN32
+    //00, 02, 04, 06
+    code = _access(dir.data(), 4);
+    return code == 0;
+#else
+    code = access(dir.data(), R_OK);
+    return code == 0;
+#endif
+}
+
 std::vector<String> FileUtils::getFiles(CString path, bool recursion, CString suffix){
+    printf("readable0: %d\n", isDirReadable(path));
     std::vector<String> ret;
 #ifdef __linux__
     DIR *dir;
@@ -75,14 +88,17 @@ std::vector<String> FileUtils::getFiles(CString path, bool recursion, CString su
       str = folders.front();
       folders.pop_front();
 #ifdef __linux__
+      printf("readable: %d\n", isDirReadable(str));
       if ((dir = opendir(str.c_str())) != NULL) {
           while ((ptr = readdir(dir)) != NULL) {
               if(strcmp(ptr->d_name, ".") == 0 || strcmp(ptr->d_name, "..") == 0) {
                   continue;
               } else if (ptr->d_type == DT_REG) { /* regular file */
-                  String _file(ptr->d_name);
-                  if(suffix.empty() || h7::utils::endsWith(_file, suffix)){
-                      ret.push_back(str + std::string("/") + _file);
+                  if(suffix.length() > 0){
+                      String _file(ptr->d_name);
+                      if(h7::utils::endsWith(_file, suffix)){
+                          ret.push_back(str + std::string("/") + _file);
+                      }
                   }
               } else if (ptr->d_type == DT_DIR) { /* dir */
                   if(recursion){
@@ -108,7 +124,7 @@ std::vector<String> FileUtils::getFiles(CString path, bool recursion, CString su
             }
             else{
                 String _file(fileinfo.name);
-                if(suffix.empty() || h7::utils::endsWith(_file, suffix)){
+                if(h7::utils::endsWith(_file, suffix)){
                     ret.push_back(p.assign(path).append("\\").append(fileinfo.name));
                 }
             }
@@ -184,6 +200,64 @@ std::vector<String> FileUtils::getFilesContains(CString path, bool recursion,
 #endif
    }
    return ret;
+}
+std::vector<String> FileUtils::getFileDirs(CString path){
+    std::vector<String> ret;
+#ifdef __linux__
+    DIR *dir;
+#endif
+#ifdef _WIN32
+    long hFile = 0;
+    struct _finddata_t fileinfo;
+    std::string p;
+#endif
+    struct dirent *ptr;
+    std::list<String> folders;
+    folders.push_back(path);
+
+    String str;
+    while(folders.size() > 0) {
+      str = folders.front();
+      folders.pop_front();
+#ifdef __linux__
+      if ((dir = opendir(str.c_str())) != NULL) {
+          while ((ptr = readdir(dir)) != NULL) {
+              if(strcmp(ptr->d_name, ".") == 0 || strcmp(ptr->d_name, "..") == 0) {
+                  continue;
+              } else if (ptr->d_type == DT_REG) { /* regular file */
+                  //ignore
+              } else if (ptr->d_type == DT_DIR) { /* dir */
+                  ret.push_back(str + std::string("/") + ptr->d_name);
+                  //next iterate
+                  folders.push_back(str + std::string("/") + ptr->d_name);
+              }
+          }
+      }
+      closedir(dir);
+#endif
+
+#ifdef _WIN32
+    if ((hFile = _findfirst(p.assign(path).append("\\*").c_str(), &fileinfo)) != -1)
+    {
+        do{
+            if ((fileinfo.attrib & _A_SUBDIR)){
+                if (strcmp(fileinfo.name, ".") != 0 && strcmp(fileinfo.name, "..") != 0)
+                {
+                    if(recursion){
+                        folders.push_back(p.assign(path).append("\\").append(fileinfo.name));
+                        ret.push_back(p.assign(path).append("\\").append(fileinfo.name));
+                    }
+                }
+            }
+            else{
+                //file. ignore
+            }
+        }while (_findnext(hFile, &fileinfo) == 0);
+        _findclose(hFile);
+    }
+#endif
+    }
+    return ret;
 }
 
 bool FileUtils::removeDirectory(CString path) {

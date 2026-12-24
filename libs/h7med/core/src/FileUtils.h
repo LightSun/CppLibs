@@ -10,6 +10,7 @@ namespace h7 {
     class FileUtils{
     public:
         static bool isFileExists(CString path);
+        static bool isDirReadable(CString dir);
 
         static inline bool deleteFile(CString file){
             return remove(file.c_str()) == 0;
@@ -22,6 +23,7 @@ namespace h7 {
                                      CString suffix = "");
         static std::vector<String> getFilesContains(CString path, bool recursion,
                                      CString word);
+        static std::vector<String> getFileDirs(CString path);
         //remove dir and below-files
         static bool removeDirectory(CString path);
 

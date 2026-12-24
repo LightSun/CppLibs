@@ -18,13 +18,15 @@ static inline std::vector<String> buildArgs_extract_hsy();
 static inline std::vector<String> buildArgs_OCRV4();
 static inline std::vector<String> buildArgs_extractFilesWithoutEDM();
 static inline std::vector<String> buildArgs_hx_nlp();
+static inline std::vector<String> buildArgs_extractFileFromEDM();
+static inline std::vector<String> buildArgs_merge_desc();
 
 int main(int argc, const char* argv[]){
     if(argc == 1){
-        auto args = buildArgs_hx_nlp();
+        auto args = buildArgs_merge_desc();
+        //auto args = buildArgs_extractFileFromEDM();
         std::vector<const char*> argvs;
         argvs.resize(args.size());
-        //const char* argvs[args.size()];
         for(int i = 0 ; i < (int)args.size() ; i ++){
             argvs[i] = args[i].c_str();
         }
@@ -71,7 +73,7 @@ int main(int argc, const char* argv[]){
         addKPID(&prop);
     }
     else if(mode == "ed_extracts"){
-        //ed_in_dir,ed_out_dir,ed_extract_keys
+        //ed_in_dir,ed_out_dir/outFile,ed_extract_keys
         extractItems(&prop);
     }
     else if(mode == "addSaltEdm"){
@@ -269,6 +271,34 @@ std::vector<String> buildArgs_hx_nlp(){
     };
     return args;
 }
-
-
-
+std::vector<String> buildArgs_extractFileFromEDM(){
+    //ed_in_dir,ed_out_dir/outFile,ed_extract_keys
+    String inDir = "/media/heaven7/Elements_SE/study/work/huawei/PUBLISH/"
+                   "modules_HWHsy/trtenc_desc2";
+    String outFile = "/media/heaven7/Elements_SE/study/work/huawei/"
+                     "PUBLISH/modules_HWHsy/bseg.om";
+    std::vector<String> args = {
+        "modelM",
+        "--mode", "ed_extracts",
+        "--ed_in_dir", inDir,
+        "--outFile", outFile,
+        "--ed_extract_keys", "/best_0.8686.onnx",
+        "--decMF", "1",
+    };
+    return args;
+}
+std::vector<String> buildArgs_merge_desc(){
+    String dir = "/media/heaven7/Elements_SE/study/work/huawei/PUBLISH/"
+                 "modules_HWHsy";
+    String outDir1 = dir + "/trtenc_desc";
+    String outDir2 = dir + "/trtenc_desc2";
+    String outDir = dir + "/trtenc_desc_merge";
+    std::vector<String> args = {
+        "modelM",
+        "--mode", "ed_merge",
+        "--encDesc0", outDir1,
+        "--encDesc1", outDir2,
+        "--encOutDesc", outDir,
+    };
+    return args;
+}
