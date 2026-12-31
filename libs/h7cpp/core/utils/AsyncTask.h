@@ -13,6 +13,9 @@ class AsyncTask{
 public:
     AsyncTask(bool autoStop):m_autoStop(autoStop){};
 
+    AsyncTask(const AsyncTask&) = delete;
+    AsyncTask& operator=(const AsyncTask&) = delete;
+
     virtual ~AsyncTask(){
         if(m_autoStop){
             stopTask0();
@@ -99,8 +102,7 @@ class BaseAsyncTask: public AsyncTask<T>{
 public:
     BaseAsyncTask(bool autoStop):AsyncTask<T>(autoStop){};
 
-    virtual ~BaseAsyncTask(){
-    };
+    virtual ~BaseAsyncTask(){}
 
     void addTask0(const T& t){
         m_frames.push_back(t);

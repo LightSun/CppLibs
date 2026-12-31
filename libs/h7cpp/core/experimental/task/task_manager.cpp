@@ -21,7 +21,6 @@ public:
     bool poll(RefTaskData out)final{
         out = m_queue.exchange(SpTaskData());
         if(out){
-            out->taskProp.prop.setValue(&m_wp);
             return true;
         }
         return false;
@@ -36,10 +35,10 @@ public:
         return std::make_shared<TaskQueueDelegate_Owner>();
     }
 private:
-    WorkTypeProperty m_wp;
     TaskQueueDelegate::OwnerQueue m_queue;
 };
-class TaskQueueDelegate_Link: public ITaskQueueDelegate{
+
+class TaskQueueDelegate_Link_LIFO: public ITaskQueueDelegate{
 public:
     using Queue = TaskQueueDelegate::LinkQueue;
 
@@ -52,7 +51,6 @@ public:
     }
     bool poll(RefTaskData out)final{
         if(m_queue->poll(out)){
-            out->taskProp.prop.setValue(&m_wp);
             return true;
         }
         return false;
@@ -61,12 +59,98 @@ public:
         m_queue->drainTo(out);
     }
     std::shared_ptr<ITaskQueueDelegate> copyIns()final{
-        return std::make_shared<TaskQueueDelegate_Link>();
+        return std::make_shared<TaskQueueDelegate_Link_LIFO>();
     }
 private:
-    WorkTypeProperty m_wp;
     std::unique_ptr<Queue> m_queue;
 };
+
+class TaskQueueDelegate_Link_FIFO: public ITaskQueueDelegate{
+public:
+    using Queue = TaskQueueDelegate::LinkQueue;
+
+    void init(const WorkTypeProperty& p)final{
+        m_wp = p;
+        m_queue = std::make_unique<Queue>(p.maxQueueLen);
+    }
+    void push(SpTaskData sd)final{
+        m_queue->push(sd);
+    }
+    bool poll(RefTaskData out)final{
+        if(m_queue->pollLast(out)){
+            return true;
+        }
+        return false;
+    }
+    void copyAndClear(List<SpTaskData>& out)final{
+        m_queue->drainTo(out);
+        for(auto& sd: out){
+            sd->setWorkTypeProperty(&m_wp);
+        }
+    }
+    std::shared_ptr<ITaskQueueDelegate> copyIns()final{
+        return std::make_shared<TaskQueueDelegate_Link_FIFO>();
+    }
+private:
+    std::unique_ptr<Queue> m_queue;
+};
+
+class TaskQueueDelegate_Array_LIFO: public ITaskQueueDelegate{
+public:
+    using Queue = TaskQueueDelegate::ArrayQueue;
+
+    void init(const WorkTypeProperty& p)final{
+        m_wp = p;
+        m_queue = std::make_unique<Queue>();
+    }
+    void push(SpTaskData sd)final{
+        m_queue->push_back(sd);
+    }
+    bool poll(RefTaskData out)final{
+        if(m_queue->pollFirst(out)){
+            return true;
+        }
+        return false;
+    }
+    void copyAndClear(List<SpTaskData>& out)final{
+        m_queue->copyAndClear(out);
+        for(auto& sd: out){
+            sd->setWorkTypeProperty(&m_wp);
+        }
+    }
+    std::shared_ptr<ITaskQueueDelegate> copyIns()final{
+        return std::make_shared<TaskQueueDelegate_Array_LIFO>();
+    }
+private:
+    std::unique_ptr<Queue> m_queue;
+};
+class TaskQueueDelegate_Array_FIFO: public ITaskQueueDelegate{
+public:
+    using Queue = TaskQueueDelegate::ArrayQueue;
+
+    void init(const WorkTypeProperty& p)final{
+        m_wp = p;
+        m_queue = std::make_unique<Queue>();
+    }
+    void push(SpTaskData sd)final{
+        m_queue->push_back(sd);
+    }
+    bool poll(RefTaskData out)final{
+        if(m_queue->pollLast(out)){
+            return true;
+        }
+        return false;
+    }
+    void copyAndClear(List<SpTaskData>& out)final{
+        m_queue->copyAndClear(out);
+    }
+    std::shared_ptr<ITaskQueueDelegate> copyIns()final{
+        return std::make_shared<TaskQueueDelegate_Array_FIFO>();
+    }
+private:
+    std::unique_ptr<Queue> m_queue;
+};
+
 class TaskQueueDelegate_Mpmc: public ITaskQueueDelegate{
 public:
     using Queue = TaskQueueDelegate::MPMCQueue;
@@ -90,7 +174,6 @@ public:
     }
     bool poll(RefTaskData out)final{
         if(m_queue->dequeue(out)){
-            out->taskProp.prop.setValue(&m_wp);
             return true;
         }
         return false;
@@ -105,7 +188,6 @@ public:
         return std::make_shared<TaskQueueDelegate_Mpmc>();
     }
 private:
-    WorkTypeProperty m_wp;
     std::unique_ptr<Queue> m_queue;
 };
 //----------------
@@ -114,8 +196,11 @@ struct TaskQueueDelegateFactory{
 
     TaskQueueDelegateFactory(){
         map0[kQueueType_OWNER] = std::make_shared<TaskQueueDelegate_Owner>();
-        map0[kQueueType_LINKLIST] = std::make_shared<TaskQueueDelegate_Link>();
         map0[kQueueType_MPMC] = std::make_shared<TaskQueueDelegate_Mpmc>();
+        map0[kQueueType_LINKLIST_LIFO] = std::make_shared<TaskQueueDelegate_Link_LIFO>();
+        map0[kQueueType_LINKLIST_FIFO] = std::make_shared<TaskQueueDelegate_Link_FIFO>();
+        map0[kQueueType_ARRAY_LIFO] = std::make_shared<TaskQueueDelegate_Array_LIFO>();
+        map0[kQueueType_ARRAY_FIFO] = std::make_shared<TaskQueueDelegate_Array_FIFO>();
     }
     void reg(int qType, std::shared_ptr<ITaskQueueDelegate> ins){
         map0[qType] = ins;
@@ -154,9 +239,12 @@ struct SimpleConditionNode: public IConditionNode{
     }
     void setCaseId(int)final{}
 
-    bool nextMayHasMultiFrame()const final{
-        return next->nextMayHasMultiFrame();
+    int getFirstValidMFWorkId() const final{
+        return next->getFirstValidMFWorkId();
     }
+    const List<WorkIdNode*> getDirectMaybeNodes()const final{
+        return {next};
+    };
 };
 struct IfConditionNode: public IConditionNode{
     h7::HAtomic2Bool condition {true};
@@ -169,15 +257,25 @@ struct IfConditionNode: public IConditionNode{
     void setCaseId(int v) final{
         condition.setValue(v != 0);
     }
-    bool nextMayHasMultiFrame()const final{
-        return trueNode->nextMayHasMultiFrame()
-               || falseNode->nextMayHasMultiFrame();
+    int getFirstValidMFWorkId()const final{
+        auto id = trueNode->getFirstValidMFWorkId();
+        if(id >= 0) return id;
+        return falseNode->getFirstValidMFWorkId();
     }
+    const List<WorkIdNode*> getDirectMaybeNodes()const final{
+        return {trueNode, falseNode};
+    };
 };
 struct EnumCondition: public IConditionNode{
     h7::HAtomic2Int type {0};
     std::map<int,WorkIdNode*> idMap;
+    List<WorkIdNode*> maybeNodes;
 
+    void setupMaybeNodes(){
+        for(auto& p: idMap){
+            maybeNodes.push_back(p.second);
+        }
+    }
     WorkIdNode* nextNode()final{
         auto it = idMap.find(type.get());
         return it != idMap.end() ? it->second : nullptr;
@@ -185,14 +283,18 @@ struct EnumCondition: public IConditionNode{
     void setCaseId(int v)final{
         type.setValue(v);
     }
-    bool nextMayHasMultiFrame()const final{
+    int getFirstValidMFWorkId()const final{
         for(auto& p: idMap){
-            if(p.second->nextMayHasMultiFrame()){
-                return true;
+            int id = p.second->getFirstValidMFWorkId();
+            if(id >= 0){
+                return id;
             }
         }
-        return false;
+        return -1;
     }
+    const List<WorkIdNode*> getDirectMaybeNodes()const final{
+        return maybeNodes;
+    };
 };
 }
 
@@ -240,6 +342,9 @@ public:
         //ID not the time
         m_orderTSs.insertByTail(ts);
     }
+    void addRMOrderTimestamp(SortBufKey ts){
+        m_rmTSs.push_back(ts);
+    }
     void onTaskFinish(SpTaskData cmd, int deltaExpireTime){
         auto key = cmd->getOrderUid();
         if(deltaExpireTime > 0){
@@ -255,15 +360,17 @@ private:
     void checkExpireTimes(TaskQueueManager* tqm,int idx, int checkCnt, SortBufKey curTs);
     bool processExpireTime(TaskQueueManager* tqm,int idx, int checkCnt,
                            std::vector<SortBufKey>& toMarkTss);
+    void processRMTss();
     void clearOldData();
     void logDebugInfo(int idx, SortBufKey ts);
     void logDebugInfo0(int idx, SortBufKey ts);
     void logDebugInfoAll();
 
 private:
-    h7::ReadWriteVector<SortBufKey> m_orderTSs;
-    std::shared_ptr<h7::HAtomic2Bool> m_reqStop;
     h7::ReadWriteMap<SortBufKey, FinishStateItem> m_finishDropTsMap;
+    h7::ReadWriteVector<SortBufKey> m_orderTSs;
+    h7::ReadWriteVector<SortBufKey> m_rmTSs;
+    std::shared_ptr<h7::HAtomic2Bool> m_reqStop;
     std::unique_ptr<FixedTaskCtxMap> m_taskCtxMap;
     std::atomic_int m_expected {0};
     int m_concurrentCnt {1};
@@ -274,12 +381,15 @@ private:
 //1个多帧线程，可能有多个 TaskSortBuffer
 //1个TaskSortBuffer对应 多个排序的任务。
 class TaskQueueManager::MultiFrameWorker{
+    ContextData m_ctxData;
     std::string m_tag;
     std::shared_ptr<h7::HAtomic2Bool> m_reqStop;
     std::map<int, std::unique_ptr<TaskSortBuffer>> m_sortBufMap;
 public:
-    MultiFrameWorker(const std::string& tag, std::shared_ptr<h7::HAtomic2Bool> stopState,
+    MultiFrameWorker(CContextData ctxData, const std::string& tag,
+                     std::shared_ptr<h7::HAtomic2Bool> stopState,
                      const List<int>& mfIds,int conCnt, int sbCacheCnt){
+        this->m_ctxData = ctxData;
         this->m_tag = tag;
         this->m_reqStop = stopState;
         for(auto& id: mfIds){
@@ -313,6 +423,12 @@ public:
             p.second->addOrderTimestamp(uid);
         }
     }
+    void removeOrderUid(SpTaskData data){
+        auto uid = data->getOrderUid();
+        for(auto& p: m_sortBufMap){
+            p.second->addRMOrderTimestamp(uid);
+        }
+    }
 
 private:
     void start0(TaskQueueManager* tqm, std::shared_ptr<h7::CountDownLatch> cdt){
@@ -321,17 +437,50 @@ private:
             for(auto& [mid, sb]: m_sortBufMap){
                 List<SpTaskData> datas;
                 tqm->copyAndClearForMF(mid, datas);
+                //exe mf
+                for(auto& t: datas){
+                    doMf_impl(tqm, t);
+                }
+                //do sort-buf
                 sb->processExpected_fast(tqm);
             }
         }
         cdt->countDown(1);
         LOGI("MultiFrameWorker-[%s] >> end...\n", m_tag.data());
     }
+    void doMf_impl(TaskQueueManager* tqm, SpTaskData t){
+        auto& tp = t->atomicState;
+        if(tp.setStateProcessing()){
+            auto curNode = tp.curNode.getValue();
+            auto propPtr = tp.prop.getValue();
+            int caseState = propPtr->executor->execute(m_ctxData, t);
+            if(tp.setStateDone()){
+                //if caseState < 0, return default for nextNode().
+                bool doNext = true;
+                if(caseState >= 0){
+                    curNode->setCaseId(caseState);
+                }else if(caseState == EXEC_NORMAL_END){
+                    doNext = false;
+                }
+                if(doNext){
+                    auto next = curNode->nextNode();
+                    if(next != nullptr){
+                        tp.curNode.setValue(next);
+                        tqm->pushTask(next->workId, t);
+                    }else{
+                        tqm->onTaskEnd(t);
+                    }
+                }else{
+                    tqm->onTaskEnd(t);
+                }
+            }
+        }
+    }
 };
 
-TaskQueueManager::TaskQueueManager(WorkFlowConfig* wfc,
+TaskQueueManager::TaskQueueManager(WorkerGroup* wg,WorkFlowConfig* wfc,
                                    std::shared_ptr<h7::HAtomic2Bool> reqStop)
-    :m_wfc(wfc), m_reqStop(reqStop){
+    :m_wg(wg), m_wfc(wfc), m_reqStop(reqStop){
     //
     auto& tm = *wfc;
     m_firstWorkId = tm.workFlows[0].workId;
@@ -347,14 +496,17 @@ TaskQueueManager::TaskQueueManager(WorkFlowConfig* wfc,
     const int conCnt = tm.groups.size();
     for(auto& mfg: tm.mfGroups){
         auto tag = med_qa::concat<int>(mfg, "_");
-        auto mfWorker = std::make_shared<MultiFrameWorker>("MFWorker:" + tag, reqStop,
+        auto mfWorker = std::make_shared<MultiFrameWorker>(wfc->ctxData,
+                                          "MFWorker:" + tag, reqStop,
                                            mfg, conCnt, tm.sortBufferCacheCnt);
         m_mfWorkers.push_back(mfWorker);
         for(auto& mid : mfg){
             m_mfWorkerMap[mid] = mfWorker.get();
         }
     }
-    m_cdt = std::make_shared<h7::CountDownLatch>(tm.mfGroups.size() + 1);
+    if(tm.mfGroups.size() > 0){
+        m_cdt_mf = std::make_shared<h7::CountDownLatch>(tm.mfGroups.size() + 1);
+    }
 }
 void TaskQueueManager::prepareMFWorkContext(int mf_workId, SpTaskData data){
      auto ptr = m_mfWorkerMap.at(mf_workId);
@@ -364,14 +516,20 @@ void TaskQueueManager::addOrderUid(int mf_workId, SpTaskData data){
     auto ptr = m_mfWorkerMap.at(mf_workId);
     ptr->addOrderUid(data);
 }
+void TaskQueueManager::removeOrderUid(int mf_workId, SpTaskData data){
+    auto ptr = m_mfWorkerMap.at(mf_workId);
+    ptr->removeOrderUid(data);
+}
 void TaskQueueManager::startMultiFrameWorkers(){
     for(auto& worker: m_mfWorkers){
-        worker->start(this, m_cdt);
+        worker->start(this, m_cdt_mf);
     }
 }
 void TaskQueueManager::stopMultiFrameWorkers(){
-    m_cdt->countDown(1);
-    m_cdt->await();
+    if(m_cdt_mf){
+        m_cdt_mf->countDown(1);
+        m_cdt_mf->await();
+    }
 }
 void TaskQueueManager::createWorkGraph(std::map<int,std::unique_ptr<WorkIdNode>>& workIdMap){
     for(auto& p: m_wfc->workFlows){
@@ -393,12 +551,16 @@ void TaskQueueManager::createWorkGraph(std::map<int,std::unique_ptr<WorkIdNode>>
                 auto sn = std::make_shared<detail::SimpleConditionNode>();
                 sn->next = workIdMap[nextWid].get();
                 idNode->condition = sn;
+            }else{
+                //no next
             }
         }break;
         case 1: {
-            auto sn = std::make_shared<detail::SimpleConditionNode>();
-            sn->next = workIdMap[p.possibleNextWorkIds[0]].get();
-            idNode->condition = sn;
+            if(p.possibleNextWorkIds[0] != WORK_ID_NO_NEXT){
+                auto sn = std::make_shared<detail::SimpleConditionNode>();
+                sn->next = workIdMap[p.possibleNextWorkIds[0]].get();
+                idNode->condition = sn;
+            }
         }break;
 
         case 2: {
@@ -413,31 +575,118 @@ void TaskQueueManager::createWorkGraph(std::map<int,std::unique_ptr<WorkIdNode>>
             for(auto& id: p.possibleNextWorkIds){
                 sn->idMap[id] = workIdMap[id].get();
             }
+            sn->setupMaybeNodes();
             idNode->condition = sn;
         }break;
         };
     }
 }
 
+//------------------
+void TaskWorker::handleMsg(RefTaskData t){
+    //tast_state, next_workId
+    auto& tp = t->atomicState;
+    if(tp.setStateProcessing()){
+        auto curNode = tp.curNode.getValue();
+        //MED_ASSERT(curNode)
+
+        //check next may be mf or not
+        int mf_worId = -1;
+        if(t->mayHasMultiFrame){
+            for(auto& next: curNode->getDirectMaybeNodes()){
+                if(next->mfWorkId >= 0){
+                    tqm->addOrderUid(next->mfWorkId, t);
+                    mf_worId = next->mfWorkId;
+                    break;
+                }
+            }
+        }
+        auto caseState = tp.prop.get()->executor->execute(ctxData, t);
+        if(tp.setStateDone()){
+            //if caseState < 0, return default for nextNode().
+            bool doNext = true;
+            if(caseState >= 0){
+                curNode->setCaseId(caseState);
+            }else if(caseState == EXEC_NORMAL_END){
+                doNext = false;
+            }
+            if(doNext){
+                auto next = curNode->nextNode();
+                if(next != nullptr){
+                    //has_mf -> none , need remove
+                    if(mf_worId >= 0 && next->mfWorkId < 0){
+                        tqm->removeOrderUid(mf_worId, t);
+                    }
+                    tp.curNode.setValue(next);
+                    tqm->pushTask(next->workId, t);
+                }else{
+                    tqm->onTaskEnd(t);
+                }
+            }else{
+                //no need next, remove mf_order_uid
+                if(mf_worId >= 0){
+                    tqm->removeOrderUid(mf_worId, t);
+                }
+                tqm->onTaskEnd(t);
+            }
+        }else{
+            //may be cancel by MF?
+        }
+    }
+}
+//-----------------------
+WorkerGroup::WorkerGroup(const WorkFlowConfig& wf):m_config(wf){
+    m_reqStop = std::make_shared<h7::HAtomic2Bool>(false);
+    if(wf.needQueryQueue){
+        m_queryHandler = std::make_unique<QueueHandler>(this);
+        m_queryHandler->startTask0("QueueHandler");
+    }
+    m_tqm = std::make_unique<TaskQueueManager>(this, &m_config, m_reqStop);
+    m_resSender = std::make_unique<ResponseSender>();
+    m_resSender->startTask0("ResponseSender");
+    //
+    std::unordered_map<int,int> wid_wtype_map;
+    for(auto& f: wf.workFlows){
+        wid_wtype_map[f.workId] = f.workType;
+    }
+    for(auto& l: wf.groups){
+        //new work_ids for bind-group, as some task priority is high.
+        //if work_id is mf, no need add to group. for concurrent -> TaskWorker
+        List<int> newWorkIds;
+        for(auto& id: l){
+            auto it = wid_wtype_map.find(id);
+            assert(it != wid_wtype_map.end());
+            if(it->second != kWorkType_MF){
+                newWorkIds.push_back(id);
+            }
+        }
+        //DESC
+        std::sort(newWorkIds.begin(), newWorkIds.end(), std::greater<int>());
+        m_groupIds.push_back(m_tqm->bindGroup(newWorkIds));
+    }
+}
+void QueueHandler::handleMsg(WrappedTaskData& t){
+    m_wg->addTaskDirect(t.workId, t.data);
+}
 //--------------------
 //-------- impl ------
 //--------------------
 
 static inline void pushMFTask0(TaskQueueManager* tqm, SpTaskData t){
-    auto& tp = t->taskProp;
+    auto& tp = t->atomicState;
     auto curNode = tp.curNode.getValue();
     if(tp.setStateDone()){
         auto next = curNode->nextNode();
         if(next != nullptr){
             tp.curNode.setValue(next);
-            tqm->pushTask(next->workId, t, false);
+            tqm->pushTask(next->workId, t);
         }else{
-            //TODO send to result.
             tqm->onTaskEnd(t);
         }
     }
 }
 void TaskSortBuffer::processExpected_fast(TaskQueueManager* tqm){
+    processRMTss();
     const int checkCnt = m_concurrentCnt;
     SortBufKey ts;
     int idx = -1;
@@ -544,6 +793,33 @@ bool TaskSortBuffer::processExpireTime(TaskQueueManager* tqm,int idx, int checkC
         //        }
     }
     return processOk;
+}
+
+//process the tss to remove, this is useful when some ts is not ensure will be mf or not.
+//  it is decide to by runtime.
+void TaskSortBuffer::processRMTss(){
+    //remove the ids to rm
+    std::vector<SortBufKey> rm_tss;
+    m_rmTSs.copyAndClear(rm_tss);
+    if(!rm_tss.empty()){
+        //check cur expect if is in tss.
+        //AESC
+        std::sort(rm_tss.begin(), rm_tss.end(), std::greater());
+        auto expect_idx = m_expected.load(std::memory_order_acquire);
+        for(auto& rm_ts: rm_tss){
+            SortBufKey ts;
+            if(m_orderTSs.getAt(expect_idx, ts)){
+                //if the remove ele is before current.
+                if(ts >= rm_ts){
+                    expect_idx -= 1;
+                    m_expected.store(expect_idx, std::memory_order_relaxed);
+                }
+            }
+        }
+        //remove values.
+        std::sort(rm_tss.begin(), rm_tss.end(), std::less());
+        m_orderTSs.removeValues(rm_tss);
+    }
 }
 void TaskSortBuffer::clearOldData(){
     using TS = SortBufKey;

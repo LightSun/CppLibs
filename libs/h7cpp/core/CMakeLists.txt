@@ -162,6 +162,7 @@ set(SRC_TEST
     test/test_bound_LIFO_queue.cpp
     test/test_SPMC.cpp
     test/test_component.cpp
+    test/test_AI_mock_IAS.cpp
     )
 
 add_library(h7cpp

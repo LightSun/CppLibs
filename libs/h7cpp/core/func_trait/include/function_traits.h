@@ -11,6 +11,14 @@
 
 #include "qualifier.h"
 
+#ifdef size_t
+#ifdef _WIN32
+typedef unsigned long long size_t
+#else
+typedef unsigned long size_t
+#endif
+#endif
+
 //std::decay_t 是 C++ 标准库中的一个类型转换工具模板，
 //  用于将给定类型转换为其“自然”形式。它会移除引用、CV 限定符（const 和 volatile）
 //std::remove_pointer_t 去除指针后的类型

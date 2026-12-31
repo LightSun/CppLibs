@@ -6,7 +6,8 @@
 #include <vector>
 
 std::mutex mtx;
-h7::ConditionVariableImpl cv;
+//h7::ConditionVariableImpl cv;
+std::condition_variable cv;
 bool data_ready = false;
 
 void consumer(int id) {

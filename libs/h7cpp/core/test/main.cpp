@@ -52,6 +52,7 @@ extern void test_SPMCQueue();
 extern void test_cpp_backward();
 
 extern void test_component();
+extern void test_AI_mock_IAS();
 
 using namespace h7;
 
@@ -150,7 +151,8 @@ int main(int argc, char* argv[]){
     //test_BoundedFifoQueue();
     //crash();
 
-    test_component();
+    //test_component();
+    test_AI_mock_IAS();
     return 0;
 }
 //void test_select_file(){

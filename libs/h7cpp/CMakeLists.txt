@@ -5,8 +5,11 @@ project(h7-cpp LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+#ASAN
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fsanitize=address -fno-omit-frame-pointer -g")
 #-rdynamic
 set(DBG_G "-g")
+
 if(WIN32)
     set(CMAKE_CXX_FLAGS  "${CMAKE_CXX_FLAGS} -fPIC ${DBG_G}")
 else(WIN32)

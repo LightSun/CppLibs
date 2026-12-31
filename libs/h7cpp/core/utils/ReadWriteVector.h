@@ -22,10 +22,27 @@ public:
         std::unique_lock<std::shared_mutex> lck(m_mtx);
         m_vec.emplace_back(std::forward<_Args>(__args)...);
     }
-
     void push_back(const T& t){
         std::unique_lock<std::shared_mutex> lck(m_mtx);
         m_vec.push_back(std::move(t));
+    }
+    bool pollFirst(T& t){
+        std::unique_lock<std::shared_mutex> lck(m_mtx);
+        if(m_vec.size() > 0){
+            t = m_vec[0];
+            m_vec.erase(m_vec.begin());
+            return true;
+        }
+        return false;
+    }
+    bool pollLast(T& t){
+        std::unique_lock<std::shared_mutex> lck(m_mtx);
+        if(m_vec.size() > 0){
+            t = m_vec.back();
+            m_vec.pop_back();
+            return true;
+        }
+        return false;
     }
     void clear(){
         std::unique_lock<std::shared_mutex> lck(m_mtx);
@@ -115,6 +132,23 @@ public:
         }
         m_vec.erase(m_vec.begin() + startIdx, m_vec.begin() + startIdx + actSize);
     }
+    //note: order is desc.
+    void removeValues(const std::vector<T>& out){
+        std::unique_lock<std::shared_mutex> lck(m_mtx);
+        const int curSize = m_vec.size();
+        for(int i = curSize - 1 ; i >= 0 ; --i){
+            int rm_idx = -1;
+            for(auto& e : out){
+                if(e == m_vec[i]){
+                    rm_idx = i;
+                    break;
+                }
+            }
+            if(rm_idx >= 0){
+                m_vec.erase(m_vec.begin() + rm_idx);
+            }
+        }
+    }
     //default: AESC
     void insertByTail(const T& e){
         std::unique_lock<std::shared_mutex> lck(m_mtx);
@@ -132,6 +166,18 @@ public:
             m_vec.insert(m_vec.begin() + insPos, e);
         }else{
             m_vec.push_back(e);
+        }
+    }
+    void removeByTail(const T& e){
+        std::unique_lock<std::shared_mutex> lck(m_mtx);
+        const int curSize = m_vec.size();
+        if(curSize > 0){
+            for(int i = curSize - 1 ; i >= 0 ; --i){
+                if(m_vec[i] == e){
+                    m_vec.erase(m_vec.begin() + i);
+                    break;
+                }
+            }
         }
     }
     int size(){
